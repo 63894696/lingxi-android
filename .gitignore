@@ -41,3 +41,6 @@ __pycache__/
 *.pyc
 .venv/
 _venv*/
+
+# local engine .so backups (one-off, not a build input)
+_backup/
