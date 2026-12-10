@@ -21,6 +21,8 @@ enum class KeyType {
     COMMA, PERIOD,
     /** 底行布局切换键：拼音 26 ↔ 拼音 9。 */
     LAYOUT_SWITCH,
+    /** 九宫格底行原 0 键：进入手写输入（手写模式全屏画布）。 */
+    HANDWRITING,
 }
 
 data class KeySpec(
@@ -192,7 +194,7 @@ object KeyboardLayout {
             KeySpec("123", KeyType.PAGE_NUMBERS, 0.95f),
             KeySpec("中/英", KeyType.LANG, 1f),
             KeySpec("26", KeyType.LAYOUT_SWITCH, 0.9f),
-            KeySpec("0", KeyType.CHAR, 0.95f, "0", ""),
+            KeySpec("手写", KeyType.HANDWRITING, 0.95f),
             KeySpec("空格", KeyType.SPACE, 2.2f),
         ),
     )

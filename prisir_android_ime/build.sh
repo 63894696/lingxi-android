@@ -65,6 +65,13 @@ else
   echo "[i] 语音模型已就位，跳过"
 fi
 
+echo "=== 2.6/4 手写模型（缺失则下载，2.2MB 不入库）==="
+if [ ! -f "app/src/main/assets/ochwpro/ochwpro-int8.onnx" ]; then
+  bash ./fetch_handwriting_model.sh
+else
+  echo "[i] 手写模型已就位，跳过"
+fi
+
 echo "=== 3/4 打 APK ($TASK) ==="
 # Java properties 里反斜杠是转义符：C:\Users\... 会让 Gradle 报"路径语法不正确"。
 # 统一成正斜杠（Windows JVM 接受 C:/...）。

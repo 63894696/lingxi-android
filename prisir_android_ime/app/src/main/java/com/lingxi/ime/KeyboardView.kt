@@ -66,6 +66,12 @@ class KeyboardView @JvmOverloads constructor(
 
         /** 语音手势被取消（手指滑出）。 */
         fun onVoiceCancel()
+
+        /** 手写候选字上屏。 */
+        fun onHandwritingCandidate(word: String)
+
+        /** 手写模式请求退出（返回打字键盘）。 */
+        fun onHandwritingExit()
     }
 
     var listener: Listener? = null
@@ -82,6 +88,46 @@ class KeyboardView @JvmOverloads constructor(
             field = v
             invalidate()
         }
+
+    // ── 手写模式（0 键进入）───────────────────────────────────────────────
+    /** 是否处于手写画布模式。切换时清空轨迹与候选，重建命中区。 */
+    var handwritingMode: Boolean = false
+        set(v) {
+            if (field == v) return
+            field = v
+            hwStrokes.clear()
+            hwCurrent.clear()
+            hwCandidates = emptyList()
+            hwRecognizing = false
+            hitsDirty = true
+            invalidate()
+        }
+
+    /** 手写候选字（显示在候选栏）。 */
+    var hwCandidates: List<String> = emptyList()
+        set(v) {
+            field = v
+            hitsDirty = true
+            invalidate()
+        }
+
+    /** 手写引擎加载/识别状态提示。 */
+    var hwStatus: String = ""
+
+    private val hwStrokes = ArrayList<List<Pair<Float, Float>>>()
+    private val hwCurrent = ArrayList<Pair<Float, Float>>()
+    private var hwActivePointer: Int = -1
+    private var hwRecognizing = false
+
+    /** 手写结果回调，由服务设置。 */
+    var handwritingCallback: HandwritingCallback? = null
+
+    interface HandwritingCallback {
+        fun onRecognize(strokes: List<List<Pair<Float, Float>>>)
+        fun onCandidate(word: String)
+        fun onExit()
+        fun onClear()
+    }
 
     var composing: String = ""
         set(v) {
@@ -514,6 +560,8 @@ class KeyboardView @JvmOverloads constructor(
         drawKeys(canvas)
         // 语音态：整块键盘切成专属识别界面（画在最上层，盖住普通键面）
         if (voiceActive) drawVoicePanel(canvas)
+        // 手写态：候选栏下方是画布 + 底部工具行（画在最上层）
+        if (handwritingMode) drawHandwritingPanel(canvas)
     }
 
     // ── 候选栏第一行：拼音 + 工具键 ────────────────────────────────────────
@@ -924,6 +972,117 @@ class KeyboardView @JvmOverloads constructor(
         voiceSubPaint.alpha = 255
     }
 
+    // ── 手写面板 ────────────────────────────────────────────────────────────
+    private val hwCanvasPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 必须不透明：kb_key 是半透玉白，盖不住底下的普通键面。
+        color = ContextCompat.getColor(context, R.color.kb_bg)
+    }
+    private val hwStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_text)
+        style = Paint.Style.STROKE
+        strokeWidth = d(5f)
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    private val hwHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_text_func)
+        textAlign = Paint.Align.CENTER
+        textSize = d(15f)
+    }
+    private val hwToolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_key_func)
+    }
+    private val hwToolTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_text_func)
+        textAlign = Paint.Align.CENTER
+        textSize = d(15f)
+    }
+
+    /** 手写画布区域（候选栏以下、工具行以上）。 */
+    private fun hwCanvasRect(): RectF {
+        val toolH = d(50f)
+        return RectF(0f, barH, width.toFloat(), height.toFloat() - toolH)
+    }
+
+    /** 手写工具行两个键的命中区：清除 / 收起。 */
+    private fun hwToolRects(): Pair<RectF, RectF> {
+        val h = d(50f)
+        val top = height.toFloat() - h
+        val gap = d(4f)
+        val w = (width.toFloat() - gap * 3) / 2f
+        return RectF(gap, top + gap, gap + w, height.toFloat() - gap) to
+                RectF(gap * 2 + w, top + gap, gap * 3 + w * 2, height.toFloat() - gap)
+    }
+
+    /** 手写候选栏命中区（候选行第二行）。 */
+    private fun hwCandidateRects(): List<Pair<String, RectF>> {
+        if (hwCandidates.isEmpty()) return emptyList()
+        val n = minOf(hwCandidates.size, 8)
+        val w = width.toFloat() / n
+        val out = ArrayList<Pair<String, RectF>>(n)
+        for (i in 0 until n) {
+            out.add(hwCandidates[i] to RectF(i * w, pyH, (i + 1) * w, barH))
+        }
+        return out
+    }
+
+    private fun drawHandwritingPanel(canvas: Canvas) {
+        val cr = hwCanvasRect()
+        // 先把整个键区铺成不透底，盖住普通键面（画布 + 工具行）
+        canvas.drawRect(
+            RectF(0f, barH, width.toFloat(), height.toFloat()), hwCanvasPaint
+        )
+        canvas.drawRect(cr, hwCanvasPaint)
+        // 淡田字格参考线
+        val midY = cr.top + cr.height() / 2f
+        canvas.drawLine(cr.centerX(), cr.top, cr.centerX(), cr.bottom, sepPaint)
+        canvas.drawLine(cr.left, midY, cr.right, midY, sepPaint)
+
+        if (hwStrokes.isEmpty() && hwCurrent.isEmpty()) {
+            val hint = if (hwStatus.isNotEmpty()) hwStatus else "在此手写汉字"
+            val cy = cr.centerY() - (hwHintPaint.descent() + hwHintPaint.ascent()) / 2f
+            canvas.drawText(hint, cr.centerX(), cy, hwHintPaint)
+        } else {
+            for (stroke in hwStrokes) drawStroke(canvas, stroke)
+            if (hwCurrent.size > 1) drawStroke(canvas, hwCurrent)
+        }
+
+        // 整个候选栏铺不透底：盖住底层简/译工具键与拼音
+        canvas.drawRect(RectF(0f, 0f, width.toFloat(), barH), hwCanvasPaint)
+        val candRects = hwCandidateRects()
+        if (candRects.isEmpty()) {
+            val hint = if (hwRecognizing) "识别中…" else "写好后自动识别"
+            val cy = pyH + candH / 2f - (hwHintPaint.descent() + hwHintPaint.ascent()) / 2f
+            canvas.drawText(hint, width / 2f, cy, hwHintPaint)
+        } else {
+            val textPaint = Paint(hwToolTextPaint).apply {
+                color = ContextCompat.getColor(context, R.color.kb_text)
+                textSize = d(22f)
+            }
+            for ((ch, r) in candRects) {
+                val cy = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(ch, r.centerX(), cy, textPaint)
+            }
+        }
+
+        // 底部工具行：清除 / 收起
+        val (clearR, exitR) = hwToolRects()
+        canvas.drawRoundRect(clearR, d(10f), d(10f), hwToolPaint)
+        canvas.drawRoundRect(exitR, d(10f), d(10f), hwToolPaint)
+        val cyTool = (clearR.top + clearR.bottom) / 2f -
+                (hwToolTextPaint.descent() + hwToolTextPaint.ascent()) / 2f
+        canvas.drawText("清除", clearR.centerX(), cyTool, hwToolTextPaint)
+        canvas.drawText("收起", exitR.centerX(), cyTool, hwToolTextPaint)
+    }
+
+    private fun drawStroke(canvas: Canvas, stroke: List<Pair<Float, Float>>) {
+        if (stroke.size < 2) return
+        val path = android.graphics.Path()
+        path.moveTo(stroke[0].first, stroke[0].second)
+        for (i in 1 until stroke.size) path.lineTo(stroke[i].first, stroke[i].second)
+        canvas.drawPath(path, hwStrokePaint)
+    }
+
     /** 空格键左侧的麦克风图标（长按=语音输入）。active 时用主题强调色。 */
     private val micPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.kb_text_func)
@@ -1091,6 +1250,8 @@ class KeyboardView @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        // 手写模式：画布采集笔画 + 候选/工具键，完全走独立分支
+        if (handwritingMode) return handleHandwritingTouch(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 // **用事件反推真实的屏幕原点**（raw - view 就是事件坐标系里的原点）。
@@ -1272,6 +1433,101 @@ class KeyboardView @JvmOverloads constructor(
             }
         }
         return true
+    }
+
+    // ── 手写模式触摸处理 ────────────────────────────────────────────────────
+    /** 抬笔后延迟识别（多笔字要等用户写完最后一笔）。 */
+    private val hwRecognizeDelay = Runnable {
+        if (!handwritingMode) return@Runnable
+        val snapshot = hwStrokes.map { it.toList() }
+        if (snapshot.isEmpty()) return@Runnable
+        hwRecognizing = true
+        invalidate()
+        handwritingCallback?.onRecognize(snapshot)
+    }
+
+    private fun handleHandwritingTouch(event: MotionEvent): Boolean {
+        val x = event.x; val y = event.y
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                handler.removeCallbacks(hwRecognizeDelay)
+                // 候选字点击上屏
+                for ((ch, r) in hwCandidateRects()) {
+                    if (r.contains(x, y)) {
+                        handwritingCallback?.onCandidate(ch)
+                        return true
+                    }
+                }
+                // 工具键
+                val (clearR, exitR) = hwToolRects()
+                if (clearR.contains(x, y)) {
+                    hwStrokes.clear(); hwCurrent.clear(); hwCandidates = emptyList()
+                    handwritingCallback?.onClear()
+                    invalidate()
+                    return true
+                }
+                if (exitR.contains(x, y)) {
+                    handwritingCallback?.onExit()
+                    return true
+                }
+                // 画布内：开始新笔画
+                if (hwCanvasRect().contains(x, y)) {
+                    hwActivePointer = event.getPointerId(event.actionIndex)
+                    hwCurrent.clear()
+                    hwCurrent.add(x to y)
+                    invalidate()
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (hwActivePointer < 0) return true
+                val idx = event.findPointerIndex(hwActivePointer)
+                if (idx < 0 || idx >= event.pointerCount) return true
+                // 采样：距离 > 1.5dp 才记录，避免点太密
+                val px = event.getX(idx); val py = event.getY(idx)
+                val last = hwCurrent.lastOrNull()
+                if (last == null || kotlin.math.hypot(px - last.first, py - last.second) > d(1.5f)) {
+                    hwCurrent.add(px to py)
+                    invalidate()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val idx = event.actionIndex
+                if (idx >= 0 && event.getPointerId(idx) == hwActivePointer) {
+                    val ended = event.getX(idx) to event.getY(idx)
+                    hwCurrent.add(ended)
+                    if (hwCurrent.size >= 2) {
+                        hwStrokes.add(hwCurrent.toList())
+                    }
+                    hwCurrent.clear()
+                    hwActivePointer = -1
+                    invalidate()
+                    // 450ms 无新笔画 → 识别（多笔字留足书写时间）
+                    handler.removeCallbacks(hwRecognizeDelay)
+                    handler.postDelayed(hwRecognizeDelay, 450L)
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                hwActivePointer = -1
+                hwCurrent.clear()
+                invalidate()
+            }
+        }
+        return true
+    }
+
+    /** 手写识别完成，回填候选（由服务线程调用，切回主线程绘制）。 */
+    fun setHandwritingCandidates(words: List<String>) {
+        post {
+            hwCandidates = words.take(8)
+            hwRecognizing = false
+            hwStatus = ""
+            invalidate()
+        }
+    }
+
+    /** 手写引擎状态提示。 */
+    fun setHandwritingStatus(text: String) {
+        post { hwStatus = text; invalidate() }
     }
 
     /** 按下：缩到 0.93（快）；抬起：带 overshoot 回弹到 1.0（慢一点，才看得出"弹回来"）。 */

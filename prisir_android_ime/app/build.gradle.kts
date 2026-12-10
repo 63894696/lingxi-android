@@ -11,8 +11,8 @@ android {
         applicationId = "com.lingxi.ime"
         minSdk = 24
         targetSdk = 34
-        versionCode = 24
-        versionName = "2.0.0-alpha.24-voice-key-3d"
+        versionCode = 25
+        versionName = "2.0.0-alpha.25-handwriting"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -38,9 +38,8 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
-    // 手写识别：on-device ONNX Runtime（完全本地，与 Windows 的 prisir_hw.exe 同一套 ochw 模型）
-    // 手写功能已下线（2026-11-19）：ONNX Runtime 不再需要，包体省一大截
-    // implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
+    // 手写识别：on-device ONNX Runtime（ochwpro StrokeTransformer，完全本地离线）
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
 }
 
 // ── 引擎 .so 自动构建（2026-12-06：修复 .so 与 Rust 源码漂移）────────────────

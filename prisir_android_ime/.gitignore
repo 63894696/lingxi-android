@@ -10,7 +10,8 @@ app/src/main/jniLibs/**
 !app/src/main/jniLibs/arm64-v8a/
 app/src/main/jniLibs/arm64-v8a/*
 !app/src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so
-!app/src/main/jniLibs/arm64-v8a/libonnxruntime.so
+# libonnxruntime.so 由 onnxruntime-android AAR 提供（1.19.2 与 jni 绑定配套），
+# 不在这里放旧版独立 so：曾因旧版缺 OrtGetApiBase 符号导致手写引擎加载失败。
 
 # 产物
 *.apk
@@ -20,4 +21,6 @@ app/src/main/assets/ciku.db
 app/src/main/assets/ciku.midx
 # 语音模型 237MB，超过 GitHub 100MB 单文件限制，不入库；由 fetch_voice_model.sh 下载
 app/src/main/assets/sherpa-onnx-sense-voice-*/
+# 手写模型（ochwpro int8 + 字符表）由 fetch_handwriting_model.sh 下载，不入库
+app/src/main/assets/ochwpro/
 

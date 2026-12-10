@@ -404,6 +404,40 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
         val v = KeyboardView(this)
         v.listener = this
         v.page = homePage()
+        v.handwritingCallback = object : KeyboardView.HandwritingCallback {
+            override fun onRecognize(strokes: List<List<Pair<Float, Float>>>) {
+                // 推理在后台线程；结果回主线程更新 UI
+                Thread {
+                    try {
+                        if (!handwritingReady) handwritingReady = ensureHandwritingEngine()
+                        if (!handwritingReady) {
+                            mainHandler.post {
+                                keyboard?.setHandwritingStatus("手写引擎加载失败")
+                                keyboard?.setHandwritingCandidates(emptyList())
+                            }
+                            return@Thread
+                        }
+                        val words = handwritingRecognizer.recognizeBlocking(strokes).map { it.text }
+                        mainHandler.post { keyboard?.setHandwritingCandidates(words) }
+                    } catch (t: Throwable) {
+                        android.util.Log.e("LingxiHW", "recognize error: ${t.message}")
+                        mainHandler.post { keyboard?.setHandwritingCandidates(emptyList()) }
+                    }
+                }.apply { name = "lingxi-hw"; isDaemon = true }.start()
+            }
+            override fun onCandidate(word: String) {
+                val ic = currentInputConnection ?: return
+                ic.commitText(word, 1)
+                // 清空画布继续写下一字（同值 setter 不会触发，先 false 再 true）
+                keyboard?.handwritingMode = false
+                keyboard?.handwritingMode = true
+            }
+            override fun onExit() {
+                keyboard?.handwritingMode = false
+                keyboard?.setHandwritingStatus("")
+            }
+            override fun onClear() = Unit
+        }
         keyboard = v
         return v
     }
@@ -444,6 +478,20 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
         english = mode == LayoutPref.EN26
         resetShift()
         refresh()
+    }
+
+    // ── 手写引擎 ────────────────────────────────────────────────────────────
+    private val handwritingRecognizer by lazy { HandwritingRecognizer(this) }
+    private var handwritingReady = false
+
+    /** 后台预热：首个手写识别前提前加载模型，避免第一次点按卡顿。 */
+    private fun ensureHandwritingEngine(): Boolean {
+        return try {
+            handwritingRecognizer.isReady() || handwritingRecognizer.ensureReadyForService()
+        } catch (t: Throwable) {
+            android.util.Log.e("LingxiHW", "engine warmup failed: ${t.message}")
+            false
+        }
     }
 
     // ── KeyboardView.Listener ────────────────────────────────────────────────
@@ -586,7 +634,31 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
                 val ch = if (key.type == KeyType.COMMA) "," else "."
                 ic.commitText(if (english) ch else KeyboardLayout.cnPunct[ch] ?: ch, 1)
             }
+
+            KeyType.HANDWRITING -> {
+                // 九宫格底行 0 键 → 手写画布（独立全屏画布 + 候选栏）
+                if (composing.isNotEmpty()) commitTop()
+                keyboard?.handwritingMode = true
+                keyboard?.setHandwritingStatus("正在加载手写引擎…")
+                Thread {
+                    handwritingReady = ensureHandwritingEngine()
+                    mainHandler.post {
+                        keyboard?.setHandwritingStatus(
+                            if (handwritingReady) "在此手写汉字" else "手写引擎加载失败"
+                        )
+                    }
+                }.apply { name = "lingxi-hw-warmup"; isDaemon = true }.start()
+            }
         }
+    }
+
+    override fun onHandwritingCandidate(word: String) {
+        val ic = currentInputConnection ?: return
+        ic.commitText(word, 1)
+    }
+
+    override fun onHandwritingExit() {
+        keyboard?.handwritingMode = false
     }
 
     override fun onCandidate(word: String) {
