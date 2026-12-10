@@ -11,8 +11,8 @@ android {
         applicationId = "com.lingxi.ime"
         minSdk = 24
         targetSdk = 34
-        versionCode = 23
-        versionName = "2.0.0-alpha.23-voice-key-ring"
+        versionCode = 24
+        versionName = "2.0.0-alpha.24-voice-key-3d"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 

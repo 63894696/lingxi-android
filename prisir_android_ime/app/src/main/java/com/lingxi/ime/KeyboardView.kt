@@ -813,21 +813,10 @@ class KeyboardView @JvmOverloads constructor(
     private val voiceGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
-    /** 图标外圈仿按键立体感：键面、描边、顶部高光、底部阴影。 */
+    /** 图标外圈仿按键立体感：复用键盘按键的键面画笔（阴影/高光用现有 paint）。 */
     private val voiceKeyFacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_key)
         style = Paint.Style.FILL
-    }
-    private val voiceKeyEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = d(1.2f)
-    }
-    private val voiceKeyGlossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = d(3f)
-    }
-    private val voiceKeyShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = d(3f)
     }
 
     private fun startVoiceAnim() {
@@ -887,19 +876,28 @@ class KeyboardView @JvmOverloads constructor(
         canvas.drawCircle(cx, ballCy, glowOuter, voiceGlowPaint)
         voiceGlowPaint.shader = null
 
-        // 图标外圈仿键盘按键立体感：乳白键面 + 描边 + 顶部高光 + 底部阴影。
-        // 画在图标下方，像一颗嵌在面板里的圆键；图标本身仍不缩放。
-        val ringR = ballMax / 2f + d(7f)
+        // 图标外圈仿键盘按键立体感：与 drawKeys 完全同一套画法——
+        // 双层下移阴影（远/近）→ 键面 → 裁进圆内的顶部线性渐变高光。
+        // 这样语音球和键盘其它键是同一种通润质感，而不是平面贴上去的一圈线。
+        val ringR = ballMax / 2f + d(8f)
         val ringRect = RectF(cx - ringR, ballCy - ringR, cx + ringR, ballCy + ringR)
-        voiceKeyFacePaint.color = ContextCompat.getColor(context, R.color.kb_key)
+        canvas.drawCircle(cx, ballCy + d(5.5f), ringR, shadowFarPaint)
+        canvas.drawCircle(cx, ballCy + d(2.2f), ringR, shadowPaint)
         canvas.drawCircle(cx, ballCy, ringR, voiceKeyFacePaint)
-        voiceKeyEdgePaint.color = ContextCompat.getColor(context, R.color.kb_sep)
-        canvas.drawCircle(cx, ballCy, ringR, voiceKeyEdgePaint)
-        // 顶部高光（约 10 点→2 点方向），底部接触阴影。
-        voiceKeyGlossPaint.color = ContextCompat.getColor(context, R.color.kb_key_gloss_top)
-        canvas.drawArc(ringRect, 200f, 140f, false, voiceKeyGlossPaint)
-        voiceKeyShadowPaint.color = ContextCompat.getColor(context, R.color.kb_shadow)
-        canvas.drawArc(ringRect, 20f, 140f, false, voiceKeyShadowPaint)
+        // 高光裁在圆内，避免底边出现白边；与按键同样只覆盖上方约 40%。
+        canvas.save()
+        glossClipPath.reset()
+        glossClipPath.addCircle(cx, ballCy, ringR, android.graphics.Path.Direction.CW)
+        canvas.clipPath(glossClipPath)
+        val hiBot = ringRect.top + ringRect.height() * 0.42f
+        glossPaint.shader = android.graphics.LinearGradient(
+            cx, ringRect.top, cx, hiBot,
+            glossTop, glossBot,
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(ringRect.left, ringRect.top, ringRect.right, hiBot, glossPaint)
+        glossPaint.shader = null
+        canvas.restore()
 
         canvas.drawBitmap(voiceBallBitmap, null, ballRect, null)
 
