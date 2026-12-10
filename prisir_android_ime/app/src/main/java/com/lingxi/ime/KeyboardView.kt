@@ -94,12 +94,16 @@ class KeyboardView @JvmOverloads constructor(
     var handwritingMode: Boolean = false
         set(v) {
             if (field == v) return
+            if (debuggable()) {
+                android.util.Log.d("LingxiHW", "handwritingMode=$v", Throwable("hw-mode-stack"))
+            }
             field = v
             hwStrokes.clear()
             hwCurrent.clear()
             hwCandidates = emptyList()
             hwRecognizing = false
             hwActivePointer = -1
+            hwPressedLang = null
             if (v) {
                 // 手写态第一行只留「简/繁 + 译」工具键，清掉上一轮打字残留，
                 // 否则旧拼音会顶在工具键左边（2026-12-10 用户反馈按钮被盖住后顺带修）。
@@ -134,6 +138,8 @@ class KeyboardView @JvmOverloads constructor(
     private var hwToolPressed = -1
     private var hwLongPressFired = false
     private var hwTranslateLongPress: Runnable? = null
+    /** 手写态语言面板当前按住的语言码（按压反馈）。 */
+    private var hwPressedLang: String? = null
 
     /** 手写结果回调，由服务设置。 */
     var handwritingCallback: HandwritingCallback? = null
@@ -411,6 +417,43 @@ class KeyboardView @JvmOverloads constructor(
         color = ContextCompat.getColor(context, R.color.kb_accent_fill)
     }
 
+    // ── 统一功能键样式（简/繁、译、语言项、手写清除/收起）─────────────────
+    // 2026-12-10 用户要求：所有位置的按钮风格一致。以前简/繁是胶囊+17sp 灰字、
+    // 语言项是方角+左对齐、手写工具键又是另一套底色，看着像三个产品的东西。
+    private val chipTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_text)
+        textSize = d(15f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private val chipActiveTextPaint = Paint(chipTextPaint).apply {
+        color = ContextCompat.getColor(context, R.color.kb_accent)
+    }
+
+    /**
+     * 唯一的按钮画法：胶囊底 + 居中文字；选中态用强调底 + 强调字，按下态用按压底。
+     * 所有功能键都走这里，尺寸由传入的 rect 决定（小屏工具键 34dp、语言项 ~36dp、
+     * 手写工具键 42dp 都统一成同款胶囊）。
+     */
+    private fun drawChip(
+        canvas: Canvas,
+        r: RectF,
+        label: String,
+        active: Boolean = false,
+        pressed: Boolean = false,
+    ) {
+        val bg = when {
+            pressed -> pressedPaint
+            active -> accentFillPaint
+            else -> toolBgPaint
+        }
+        val p = if (active || pressed) chipActiveTextPaint else chipTextPaint
+        val rad = minOf(r.height() / 2f, d(10f))
+        canvas.drawRoundRect(r, rad, rad, bg)
+        val cy = r.centerY() - (p.descent() + p.ascent()) / 2f
+        canvas.drawText(label, r.centerX(), cy, p)
+    }
+
     private class Hit(
         val rect: RectF,
         val key: KeySpec? = null,
@@ -673,25 +716,12 @@ class KeyboardView @JvmOverloads constructor(
         }
 
         // 简繁键：「简」态不高亮，「繁」态高亮；「译·XX」把目标语言写在按钮上
-        drawTool(canvas, toolRect(0), traditionalState, traditionalState == "繁", "tool:trad", toolPaint, toolHiPaint)
-        drawTool(canvas, toolRect(1), "译·" + translateLangLabel, false, "tool:trans", toolLangPaint, toolLangHiPaint)
+        drawTool(canvas, toolRect(0), traditionalState, traditionalState == "繁", "tool:trad")
+        drawTool(canvas, toolRect(1), "译·" + translateLangLabel, false, "tool:trans")
     }
 
-    private fun drawTool(
-        canvas: Canvas,
-        r: RectF,
-        label: String,
-        active: Boolean,
-        id: String,
-        paint: Paint,
-        hiPaint: Paint,
-    ) {
-        val down = id == pressedId
-        val rp = r.height() / 2f
-        canvas.drawRoundRect(r, rp, rp, if (down) pressedPaint else toolBgPaint)
-        val p = if (active || down) hiPaint else paint
-        val cy = r.centerY() - (p.descent() + p.ascent()) / 2f
-        canvas.drawText(label, r.centerX(), cy, p)
+    private fun drawTool(canvas: Canvas, r: RectF, label: String, active: Boolean, id: String) {
+        drawChip(canvas, r, label, active = active, pressed = id == pressedId)
     }
 
     // ── 候选栏第二行：翻译结果 + 候选字 + 翻页 ──────────────────────────────
@@ -734,15 +764,7 @@ class KeyboardView @JvmOverloads constructor(
             val cur = translateLangLabel
             for ((code, r) in layoutLangItems()) {
                 val label = langItems.firstOrNull { it.first == code }?.second ?: code
-                val active = label == cur
-                canvas.drawRoundRect(r, d(6f), d(6f), if (active) accentFillPaint else toolBgPaint)
-                val p = if (active) readingOnPaint else readingPaint
-                canvas.drawText(
-                    label,
-                    r.left + d(5f),
-                    r.centerY() - (p.descent() + p.ascent()) / 2f,
-                    p
-                )
+                drawChip(canvas, r, label, active = label == cur, pressed = "lang:$code" == pressedId)
             }
             return
         }
@@ -1100,15 +1122,11 @@ class KeyboardView @JvmOverloads constructor(
         canvas.drawLine(0f, barBottom, width.toFloat(), barBottom, hwEdgePaint)
         val candRects = if (langPicker) emptyList() else hwCandidateRects()
         if (langPicker) {
-            // 长按「译」展开的语言面板：在手写态也要看得见、点得到
+            // 长按「译」展开的语言面板：与正常态同一套胶囊按钮样式
             val cur = translateLangLabel
             for ((code, r) in layoutLangItems()) {
                 val label = langItems.firstOrNull { it.first == code }?.second ?: code
-                val active = label == cur
-                canvas.drawRoundRect(r, d(6f), d(6f), if (active) accentFillPaint else toolBgPaint)
-                val p = if (active) readingOnPaint else readingPaint
-                val cy = r.centerY() - (p.descent() + p.ascent()) / 2f
-                canvas.drawText(label, r.left + d(5f), cy, p)
+                drawChip(canvas, r, label, active = label == cur, pressed = code == hwPressedLang)
             }
         } else if (candRects.isEmpty()) {
             val hint = if (hwRecognizing) "识别中…" else "写好后自动识别"
@@ -1128,14 +1146,10 @@ class KeyboardView @JvmOverloads constructor(
             }
         }
 
-        // 底部工具行：清除 / 收起
+        // 底部工具行：清除 / 收起 —— 与简繁/译/语言键同一套胶囊样式
         val (clearR, exitR) = hwToolRects()
-        canvas.drawRoundRect(clearR, d(10f), d(10f), hwToolPaint)
-        canvas.drawRoundRect(exitR, d(10f), d(10f), hwToolPaint)
-        val cyTool = (clearR.top + clearR.bottom) / 2f -
-                (hwToolTextPaint.descent() + hwToolTextPaint.ascent()) / 2f
-        canvas.drawText("清除", clearR.centerX(), cyTool, hwToolTextPaint)
-        canvas.drawText("收起", exitR.centerX(), cyTool, hwToolTextPaint)
+        drawChip(canvas, clearR, "清除", pressed = hwToolPressed == 0)
+        drawChip(canvas, exitR, "收起", pressed = hwToolPressed == 1)
     }
 
     private fun drawStroke(canvas: Canvas, stroke: List<Pair<Float, Float>>) {
@@ -1247,32 +1261,35 @@ class KeyboardView @JvmOverloads constructor(
                 out.add(Hit(r, candidate = t, isTranslation = true, id = "trans:" + t))
             }
 
-            // **翻译期间只给译文命中区，中文候选不可点**（2026-11-20 用户报的 bug）：
+            // **译文出现时中文候选不可点**（2026-11-20 用户报的 bug）：
             // 原来译文和中文候选并排显示，用户长按候选翻译后去点左边的英文，
             // 手指稍偏就点到紧挨着的中文候选 → 中文直接上屏（"我还没选译文呢"）。
-            // 语义应该是：译文出来后**等用户明确点了译文**才上屏。
-            if (translations.isNotEmpty()) return out
-
-            // 第二行：候选字 + 翻页
-            var x = d(10f)
-            for ((_, r) in layoutTranslations()) x = r.right + d(12f)
-            val rowTop = pyH
-            val start = candPage * candPerPage
-            val slice = candidates.drop(start).take(candPerPage)
-            for ((i, w) in slice.withIndex()) {
-                val p = if (i == 0) cand0Paint else candPaint
-                val tw = p.measureText(w)
-                if (x + tw > width - d(56f)) break
-                out.add(Hit(RectF(x - d(4f), rowTop, x + tw + d(4f), barH), candidate = w, id = "cand:" + w))
-                x += tw + d(22f)
-            }
-            if (candidates.size > candPerPage) {
-                val right = width - d(6f)
-                if (start + candPerPage < candidates.size) {
-                    out.add(Hit(RectF(right - d(26f), rowTop, right, barH), pageDelta = 1, id = "page:+"))
+            // 但这里**绝不能 return**：drawKeys() 也遍历 hits，早期版本一 return
+            // 整块键盘就没键可画、也没键可点，用户只能点「简/繁」触发 refresh()
+            // 清掉译文才恢复 —— 2026-12-10 手写后点翻译"清除/收起消失且不能写字"
+            // 就是这个原因。只跳过中文候选，键区照常加入 hits。
+            if (translations.isEmpty()) {
+                // 第二行：候选字 + 翻页
+                var x = d(10f)
+                for ((_, r) in layoutTranslations()) x = r.right + d(12f)
+                val rowTop = pyH
+                val start = candPage * candPerPage
+                val slice = candidates.drop(start).take(candPerPage)
+                for ((i, w) in slice.withIndex()) {
+                    val p = if (i == 0) cand0Paint else candPaint
+                    val tw = p.measureText(w)
+                    if (x + tw > width - d(56f)) break
+                    out.add(Hit(RectF(x - d(4f), rowTop, x + tw + d(4f), barH), candidate = w, id = "cand:" + w))
+                    x += tw + d(22f)
                 }
-                if (candPage > 0) {
-                    out.add(Hit(RectF(right - d(52f), rowTop, right - d(28f), barH), pageDelta = -1, id = "page:-"))
+                if (candidates.size > candPerPage) {
+                    val right = width - d(6f)
+                    if (start + candPerPage < candidates.size) {
+                        out.add(Hit(RectF(right - d(26f), rowTop, right, barH), pageDelta = 1, id = "page:+"))
+                    }
+                    if (candPage > 0) {
+                        out.add(Hit(RectF(right - d(52f), rowTop, right - d(28f), barH), pageDelta = -1, id = "page:-"))
+                    }
                 }
             }
         }
@@ -1532,7 +1549,8 @@ class KeyboardView @JvmOverloads constructor(
                 if (langPicker) {
                     for ((code, r) in layoutLangItems()) {
                         if (r.contains(x, y)) {
-                            listener?.onSelectLang(code)
+                            hwPressedLang = code
+                            invalidate()
                             return true
                         }
                     }
@@ -1586,6 +1604,13 @@ class KeyboardView @JvmOverloads constructor(
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                if (hwPressedLang != null) {
+                    val code = hwPressedLang!!
+                    hwPressedLang = null
+                    invalidate()
+                    listener?.onSelectLang(code)
+                    return true
+                }
                 if (hwToolPressed >= 0) {
                     val pressed = hwToolPressed
                     hwTranslateLongPress?.let { handler.removeCallbacks(it) }
@@ -1617,6 +1642,7 @@ class KeyboardView @JvmOverloads constructor(
                 hwTranslateLongPress?.let { handler.removeCallbacks(it) }
                 hwTranslateLongPress = null
                 hwToolPressed = -1
+                hwPressedLang = null
                 hwActivePointer = -1
                 hwCurrent.clear()
                 invalidate()
