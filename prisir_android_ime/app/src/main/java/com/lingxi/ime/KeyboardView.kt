@@ -813,6 +813,22 @@ class KeyboardView @JvmOverloads constructor(
     private val voiceGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
+    /** 图标外圈仿按键立体感：键面、描边、顶部高光、底部阴影。 */
+    private val voiceKeyFacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val voiceKeyEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = d(1.2f)
+    }
+    private val voiceKeyGlossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = d(3f)
+    }
+    private val voiceKeyShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = d(3f)
+    }
 
     private fun startVoiceAnim() {
         if (voiceAnim?.isRunning == true) return
@@ -854,10 +870,10 @@ class KeyboardView @JvmOverloads constructor(
         val ar = Color.red(accent)
         val ag = Color.green(accent)
         val ab = Color.blue(accent)
-        // 辉光向外散开：半径约为图标的 1.04 倍，
-        // 峰值落在图标边缘附近（0.48 × 半径 ≈ 图标半径），从边缘向外柔和衰减到 0。
-        val glowOuter = ballMax * 1.04f
-        val peak = (55 + 150 * voicePulse).toInt().coerceIn(0, 255)
+        // 辉光收紧、调淡：只做轻微呼吸，不再抢图标的主体感。
+        // 半径约为图标的 0.9 倍，峰值只到 22~72，浅玉绿色。
+        val glowOuter = ballMax * 0.9f
+        val peak = (22 + 50 * voicePulse).toInt().coerceIn(0, 255)
         voiceGlowPaint.shader = RadialGradient(
             cx, ballCy, glowOuter,
             intArrayOf(
@@ -865,11 +881,26 @@ class KeyboardView @JvmOverloads constructor(
                 Color.argb(peak, ar, ag, ab),
                 Color.argb(0, ar, ag, ab),
             ),
-            floatArrayOf(0f, 0.48f, 1f),
+            floatArrayOf(0f, 0.62f, 1f),
             Shader.TileMode.CLAMP,
         )
         canvas.drawCircle(cx, ballCy, glowOuter, voiceGlowPaint)
         voiceGlowPaint.shader = null
+
+        // 图标外圈仿键盘按键立体感：乳白键面 + 描边 + 顶部高光 + 底部阴影。
+        // 画在图标下方，像一颗嵌在面板里的圆键；图标本身仍不缩放。
+        val ringR = ballMax / 2f + d(7f)
+        val ringRect = RectF(cx - ringR, ballCy - ringR, cx + ringR, ballCy + ringR)
+        voiceKeyFacePaint.color = ContextCompat.getColor(context, R.color.kb_key)
+        canvas.drawCircle(cx, ballCy, ringR, voiceKeyFacePaint)
+        voiceKeyEdgePaint.color = ContextCompat.getColor(context, R.color.kb_sep)
+        canvas.drawCircle(cx, ballCy, ringR, voiceKeyEdgePaint)
+        // 顶部高光（约 10 点→2 点方向），底部接触阴影。
+        voiceKeyGlossPaint.color = ContextCompat.getColor(context, R.color.kb_key_gloss_top)
+        canvas.drawArc(ringRect, 200f, 140f, false, voiceKeyGlossPaint)
+        voiceKeyShadowPaint.color = ContextCompat.getColor(context, R.color.kb_shadow)
+        canvas.drawArc(ringRect, 20f, 140f, false, voiceKeyShadowPaint)
+
         canvas.drawBitmap(voiceBallBitmap, null, ballRect, null)
 
         // 状态大字：把 IME 的提示收敛成短句，避免长句挤爆小屏
