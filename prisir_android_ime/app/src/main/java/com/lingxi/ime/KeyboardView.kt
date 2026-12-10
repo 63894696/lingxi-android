@@ -1577,6 +1577,12 @@ class KeyboardView @JvmOverloads constructor(
                 }
                 // 画布内：开始新笔画
                 if (hwCanvasRect().contains(x, y)) {
+                    // 上一轮译文不能一直占着候选行：重新落笔就清掉，
+                    // 否则识别出的新候选被译文挡住，用户以为"写完没反应"。
+                    if (translations.isNotEmpty()) {
+                        translations = emptyList()
+                        statusLine = ""
+                    }
                     hwActivePointer = event.getPointerId(event.actionIndex)
                     hwCurrent.clear()
                     hwCurrent.add(x to y)
