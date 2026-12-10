@@ -15,8 +15,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 灵犀安卓端语音转文字（2026-12-10）。
  *
- * 引擎：sherpa-onnx SenseVoice int8（zh/en/ja/ko/yue，2025-09-09），完全本地、离线。
- * 模型与 so 来自官方 2.0.3 预编译 APK（已在华为平板 M6 真机验证可加载、识别率良好）。
+ * 引擎：sherpa-onnx SenseVoice int8（zh/en/ja/ko/yue，2024-07-17），完全本地、离线。
+ * 2025-09-09 版官方明确不支持标点；2024-07-17 版配合 ITN 可自动加「，。」。
+ * 模型与 so 来自官方 2.0.3 预编译 APK（已在华为平板 M6 真机验证可加载）。
  *
  * 设计要点：
  *   · 懒加载：首次录音后才在后台线程初始化识别器（模型 237MB，加载数秒，不阻塞 IME 启动）
@@ -125,12 +126,14 @@ class VoiceRecognizer private constructor(private val appCtx: Context) {
         Thread {
             try {
                 val cfg = OfflineRecognizerConfig(
-                    modelConfig = getOfflineModelConfig(41)!!, // SenseVoice int8 2025-09-09
+                    modelConfig = getOfflineModelConfig(15)!!, // SenseVoice int8 2024-07-17（支持 ITN 标点）
                 )
+                // 关键：开启逆文本归一化，模型才会输出 ，。？！ 等标点
+                cfg.modelConfig.senseVoice.useInverseTextNormalization = true
                 if (cfg.modelConfig.numThreads == 1) cfg.modelConfig.numThreads = 2
                 val rec = OfflineRecognizer(assetManager = appCtx.assets, config = cfg)
                 recognizer = rec
-                Log.i(TAG, "recognizer initialized (SenseVoice int8 2025-09-09)")
+                Log.i(TAG, "recognizer initialized (SenseVoice int8 2024-07-17, ITN on)")
                 setState(State.READY)
                 mainHandler.post { onReady(true, null) }
             } catch (t: Throwable) {

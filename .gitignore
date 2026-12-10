@@ -44,3 +44,6 @@ _venv*/
 
 # local engine .so backups (one-off, not a build input)
 _backup/
+
+# local model download / comparison scratch (not a build input)
+/tmp/

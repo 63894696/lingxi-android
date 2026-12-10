@@ -3,8 +3,13 @@ package com.lingxi.ime
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
@@ -782,12 +787,6 @@ class KeyboardView @JvmOverloads constructor(
     private val voiceBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.kb_bg)
     }
-    private val voiceCirclePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.kb_accent_fill)
-    }
-    private val voiceHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.kb_accent)
-    }
     private val voiceTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         // 与空格键上"灵犀拼音"同一色（kb_text_func），整体更搭
         color = ContextCompat.getColor(context, R.color.kb_text_func)
@@ -802,9 +801,17 @@ class KeyboardView @JvmOverloads constructor(
         color = ContextCompat.getColor(context, R.color.kb_accent)
         style = Paint.Style.FILL
     }
-    private val voiceMicStrokePaint = Paint(voiceMicPaint).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = d(3f)
+
+    /**
+     * Win 端灵犀语音悬浮球（铜光叶麦克风）作为语音态主图标。
+     * 位图只解码一次；呼吸动画只改变边缘辉光明暗，图标本身不动、不缩放。
+     */
+    private val voiceBallBitmap: Bitmap by lazy {
+        BitmapFactory.decodeResource(resources, R.drawable.lingxi_voice_ball)
+    }
+    /** 边缘辉光画笔：shader 每帧重建以改变亮度，绘完即置空。 */
+    private val voiceGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
 
     private fun startVoiceAnim() {
@@ -827,7 +834,7 @@ class KeyboardView @JvmOverloads constructor(
         voicePulse = 0f
     }
 
-    /** 语音识别界面：键盘同款底色 + 呼吸麦克风 + 状态大字 + 操作提示。 */
+    /** 语音识别界面：键盘同款底色 + Win 端悬浮球 + 状态大字 + 操作提示。 */
     private fun drawVoicePanel(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -835,42 +842,33 @@ class KeyboardView @JvmOverloads constructor(
         canvas.drawRect(0f, 0f, w, d(3f), voiceMicPaint)
 
         val cx = w / 2f
-        val micCy = barH + (h - barH) * 0.34f
-        val r = d(46f) * (0.94f + 0.06f * voicePulse)
-        // 呼吸光晕
-        voiceHaloPaint.alpha = (28 + 26 * voicePulse).toInt()
-        canvas.drawCircle(cx, micCy, r * (1.32f + 0.18f * voicePulse), voiceHaloPaint)
-        voiceHaloPaint.alpha = 255
-        canvas.drawCircle(cx, micCy, r, voiceCirclePaint)
-
-        // 白色麦克风：胶囊头 + U 形托架 + 竖杆 + 底座
-        val headW = d(15f)
-        val headH = d(22f)
-        val headTop = micCy - d(18f)
-        canvas.drawRoundRect(
-            RectF(cx - headW / 2, headTop, cx + headW / 2, headTop + headH),
-            headW / 2, headW / 2, voiceMicPaint
+        val availH = h - barH
+        // 悬浮球尽量靠上，和文字拉开距离；5 个声波圆点已取消（原来与圆环重叠）。
+        // 图标固定大小不动；呼吸效果 = 外圈辉光明暗渐变（对齐 Win 端悬浮球）。
+        val ballMax = minOf(d(112f), availH * 0.40f)
+        val ballTop = barH + availH * 0.06f
+        val ballRect = RectF(cx - ballMax / 2, ballTop, cx + ballMax / 2, ballTop + ballMax)
+        val ballCy = ballRect.centerY()
+        val accent = ContextCompat.getColor(context, R.color.kb_accent)
+        val ar = Color.red(accent)
+        val ag = Color.green(accent)
+        val ab = Color.blue(accent)
+        val glowOuter = ballMax * 0.68f
+        // 0.2 → 1.0 明暗呼吸， brightest 落在图标边缘外侧一点
+        val peak = (40 + 130 * voicePulse).toInt().coerceIn(0, 255)
+        voiceGlowPaint.shader = RadialGradient(
+            cx, ballCy, glowOuter,
+            intArrayOf(
+                Color.argb(0, ar, ag, ab),
+                Color.argb(peak, ar, ag, ab),
+                Color.argb(0, ar, ag, ab),
+            ),
+            floatArrayOf(0f, 0.74f, 1f),
+            Shader.TileMode.CLAMP,
         )
-        val arcR = d(13f)
-        canvas.drawArc(
-            RectF(cx - arcR, micCy + d(1f), cx + arcR, micCy + d(1f) + arcR * 2),
-            0f, 180f, false, voiceMicStrokePaint
-        )
-        val stemBottom = micCy + d(1f) + arcR * 2 + d(7f)
-        canvas.drawLine(cx, micCy + d(1f) + arcR * 2, cx, stemBottom, voiceMicStrokePaint)
-        canvas.drawLine(cx - d(11f), stemBottom, cx + d(11f), stemBottom, voiceMicStrokePaint)
-
-        // 声波条：暗示"正在听"，跟着呼吸动
-        val waveY = micCy + r + d(14f)
-        for (i in -2..2) {
-            val amp = 0.55f + 0.45f * kotlin.math.sin((voicePulse * 6.283f + i * 0.8f).toDouble()).toFloat()
-            val bh = d(5f) + d(12f) * amp
-            val bx = cx + i * d(11f)
-            canvas.drawRoundRect(
-                RectF(bx - d(2.5f), waveY - bh / 2, bx + d(2.5f), waveY + bh / 2),
-                d(2.5f), d(2.5f), voiceMicPaint
-            )
-        }
+        canvas.drawCircle(cx, ballCy, glowOuter, voiceGlowPaint)
+        voiceGlowPaint.shader = null
+        canvas.drawBitmap(voiceBallBitmap, null, ballRect, null)
 
         // 状态大字：把 IME 的提示收敛成短句，避免长句挤爆小屏
         val status = when {
@@ -880,7 +878,7 @@ class KeyboardView @JvmOverloads constructor(
             voiceStatus.isNotEmpty() -> voiceStatus
             else -> "正在聆听…"
         }
-        val sy = waveY + d(36f)
+        val sy = ballTop + ballMax + d(40f)
         voiceTextPaint.textSize = d(21f)
         canvas.drawText(status, cx, sy, voiceTextPaint)
 
@@ -891,7 +889,7 @@ class KeyboardView @JvmOverloads constructor(
         }
         voiceSubPaint.textSize = d(13f)
         voiceSubPaint.alpha = 225
-        canvas.drawText(hint, cx, sy + d(26f), voiceSubPaint)
+        canvas.drawText(hint, cx, sy + d(34f), voiceSubPaint)
         voiceSubPaint.alpha = 255
     }
 

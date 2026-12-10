@@ -59,7 +59,7 @@ else
 fi
 
 echo "=== 2.5/4 语音模型（缺失则下载，>100MB 不入库）==="
-if [ ! -f "app/src/main/assets/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/model.int8.onnx" ]; then
+if [ ! -f "app/src/main/assets/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/model.int8.onnx" ]; then
   bash ./fetch_voice_model.sh
 else
   echo "[i] 语音模型已就位，跳过"
