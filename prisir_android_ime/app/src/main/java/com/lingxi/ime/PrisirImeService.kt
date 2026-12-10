@@ -427,8 +427,14 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
             }
             override fun onCandidate(word: String) {
                 val ic = currentInputConnection ?: return
-                ic.commitText(word, 1)
+                ic.commitText(convertOut(word), 1)
                 // 清空画布继续写下一字（同值 setter 不会触发，先 false 再 true）
+                keyboard?.handwritingMode = false
+                keyboard?.handwritingMode = true
+            }
+            override fun onTranslation(word: String) {
+                val ic = currentInputConnection ?: return
+                ic.commitText(word, 1)
                 keyboard?.handwritingMode = false
                 keyboard?.handwritingMode = true
             }
@@ -654,7 +660,7 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onHandwritingCandidate(word: String) {
         val ic = currentInputConnection ?: return
-        ic.commitText(word, 1)
+        ic.commitText(convertOut(word), 1)
     }
 
     override fun onHandwritingExit() {
@@ -899,7 +905,9 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
             }
         }
         if (src.isEmpty()) {
-            src = v.candidates.firstOrNull() ?: composing
+            // 手写态没有拼音候选：翻手写识别结果，否则「译」键按了也没内容可译
+            src = (if (v.handwritingMode) v.hwCandidates.firstOrNull() else null)
+                ?: v.candidates.firstOrNull() ?: composing
             fromCandidates = src.isNotEmpty()
         }
         if (src.isEmpty()) {

@@ -99,6 +99,18 @@ class KeyboardView @JvmOverloads constructor(
             hwCurrent.clear()
             hwCandidates = emptyList()
             hwRecognizing = false
+            hwActivePointer = -1
+            if (v) {
+                // 手写态第一行只留「简/繁 + 译」工具键，清掉上一轮打字残留，
+                // 否则旧拼音会顶在工具键左边（2026-12-10 用户反馈按钮被盖住后顺带修）。
+                pinyinLine = ""
+                readings = emptyList()
+                activeReading = ""
+                candidates = emptyList()
+                translations = emptyList()
+                langPicker = false
+                statusLine = ""
+            }
             hitsDirty = true
             invalidate()
         }
@@ -118,6 +130,10 @@ class KeyboardView @JvmOverloads constructor(
     private val hwCurrent = ArrayList<Pair<Float, Float>>()
     private var hwActivePointer: Int = -1
     private var hwRecognizing = false
+    /** 手写态第一行工具键的按压态（简/繁、译）。 */
+    private var hwToolPressed = -1
+    private var hwLongPressFired = false
+    private var hwTranslateLongPress: Runnable? = null
 
     /** 手写结果回调，由服务设置。 */
     var handwritingCallback: HandwritingCallback? = null
@@ -125,6 +141,8 @@ class KeyboardView @JvmOverloads constructor(
     interface HandwritingCallback {
         fun onRecognize(strokes: List<List<Pair<Float, Float>>>)
         fun onCandidate(word: String)
+        /** 手写态点了「译」的结果：上屏，但不走学习通道。 */
+        fun onTranslation(word: String)
         fun onExit()
         fun onClear()
     }
@@ -696,10 +714,12 @@ class KeyboardView @JvmOverloads constructor(
     private fun layoutLangItems(): List<Pair<String, RectF>> {
         val out = ArrayList<Pair<String, RectF>>(langItems.size)
         var x = d(6f)
+        // 手写态候选行下沿要让出落笔缓冲带，否则语言项会吃掉起笔区
+        val bottom = if (handwritingMode) hwStrokeTop() else barH
         for ((code, label) in langItems) {
             val tw = readingPaint.measureText(label)
             if (x + tw + d(10f) > width - d(6f)) break
-            out.add(code to RectF(x, pyH + d(5f), x + tw + d(10f), barH - d(5f)))
+            out.add(code to RectF(x, pyH + d(5f), x + tw + d(10f), bottom - d(5f)))
             x += tw + d(10f)
         }
         return out
@@ -977,6 +997,20 @@ class KeyboardView @JvmOverloads constructor(
         // 必须不透明：kb_key 是半透玉白，盖不住底下的普通键面。
         color = ContextCompat.getColor(context, R.color.kb_bg)
     }
+    /** 手写候选行底色：比画布亮一档（强制不透明），一眼分得清候选栏/书写区。 */
+    private val hwBarPaint = Paint().apply {
+        color = ContextCompat.getColor(context, R.color.cand_bg) or (0xFF shl 24)
+    }
+    /** 候选栏与画布的分界线：强调色，落笔边界看得见。 */
+    private val hwEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_accent)
+        strokeWidth = d(2f)
+    }
+    /** 工具行与候选行的细分隔线。 */
+    private val hwRowSepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_sep)
+        strokeWidth = d(1f)
+    }
     private val hwStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.kb_text)
         style = Paint.Style.STROKE
@@ -998,10 +1032,17 @@ class KeyboardView @JvmOverloads constructor(
         textSize = d(15f)
     }
 
-    /** 手写画布区域（候选栏以下、工具行以上）。 */
+    /**
+     * 落笔区上沿：从候选栏下沿再往上探 12dp 作缓冲。
+     * 2026-12-10 用户报的 bug：起笔稍高就落进候选命中区 → 整笔失效，
+     * 只能挪位置重写。缓冲带归画布所有，候选命中区相应收窄。
+     */
+    private fun hwStrokeTop(): Float = barH - d(12f)
+
+    /** 手写画布区域（含上探缓冲带，工具行以上）。 */
     private fun hwCanvasRect(): RectF {
         val toolH = d(50f)
-        return RectF(0f, barH, width.toFloat(), height.toFloat() - toolH)
+        return RectF(0f, hwStrokeTop(), width.toFloat(), height.toFloat() - toolH)
     }
 
     /** 手写工具行两个键的命中区：清除 / 收起。 */
@@ -1014,26 +1055,31 @@ class KeyboardView @JvmOverloads constructor(
                 RectF(gap * 2 + w, top + gap, gap * 3 + w * 2, height.toFloat() - gap)
     }
 
-    /** 手写候选栏命中区（候选行第二行）。 */
+    /**
+     * 手写候选栏命中区：第二行上半部分；下沿让出 12dp 给落笔缓冲带。
+     * 「译」出结果时优先显示译文，此时中文候选不可点（避免误上屏）。
+     */
     private fun hwCandidateRects(): List<Pair<String, RectF>> {
-        if (hwCandidates.isEmpty()) return emptyList()
-        val n = minOf(hwCandidates.size, 8)
+        val words = if (translations.isNotEmpty()) translations else hwCandidates
+        if (words.isEmpty()) return emptyList()
+        val n = minOf(words.size, 8)
         val w = width.toFloat() / n
         val out = ArrayList<Pair<String, RectF>>(n)
+        val bottom = hwStrokeTop()
         for (i in 0 until n) {
-            out.add(hwCandidates[i] to RectF(i * w, pyH, (i + 1) * w, barH))
+            out.add(words[i] to RectF(i * w, pyH, (i + 1) * w, bottom))
         }
         return out
     }
 
     private fun drawHandwritingPanel(canvas: Canvas) {
         val cr = hwCanvasRect()
-        // 先把整个键区铺成不透底，盖住普通键面（画布 + 工具行）
-        canvas.drawRect(
-            RectF(0f, barH, width.toFloat(), height.toFloat()), hwCanvasPaint
-        )
-        canvas.drawRect(cr, hwCanvasPaint)
-        // 淡田字格参考线
+        val barBottom = hwStrokeTop()
+        // 键区铺成不透底，盖住普通键面。注意**不盖第一行**：
+        // 第一行是「简/繁 + 译」工具键，手写态也必须看得见、点得到
+        // （2026-12-10 用户报的 bug：原实现把 0~barH 全盖住，按钮凭空消失）。
+        canvas.drawRect(RectF(0f, cr.top, width.toFloat(), height.toFloat()), hwCanvasPaint)
+        // 田字格从真正可落笔的上沿开始
         val midY = cr.top + cr.height() / 2f
         canvas.drawLine(cr.centerX(), cr.top, cr.centerX(), cr.bottom, sepPaint)
         canvas.drawLine(cr.left, midY, cr.right, midY, sepPaint)
@@ -1047,12 +1093,26 @@ class KeyboardView @JvmOverloads constructor(
             if (hwCurrent.size > 1) drawStroke(canvas, hwCurrent)
         }
 
-        // 整个候选栏铺不透底：盖住底层简/译工具键与拼音
-        canvas.drawRect(RectF(0f, 0f, width.toFloat(), barH), hwCanvasPaint)
-        val candRects = hwCandidateRects()
-        if (candRects.isEmpty()) {
+        // 候选行：只盖第二行 [pyH, barBottom]，用更亮的底色 + 强调色分界线
+        // 与画布区分，用户一眼能看出哪里是候选、哪里能落笔。
+        canvas.drawRect(RectF(0f, pyH, width.toFloat(), barBottom), hwBarPaint)
+        canvas.drawLine(0f, pyH, width.toFloat(), pyH, hwRowSepPaint)
+        canvas.drawLine(0f, barBottom, width.toFloat(), barBottom, hwEdgePaint)
+        val candRects = if (langPicker) emptyList() else hwCandidateRects()
+        if (langPicker) {
+            // 长按「译」展开的语言面板：在手写态也要看得见、点得到
+            val cur = translateLangLabel
+            for ((code, r) in layoutLangItems()) {
+                val label = langItems.firstOrNull { it.first == code }?.second ?: code
+                val active = label == cur
+                canvas.drawRoundRect(r, d(6f), d(6f), if (active) accentFillPaint else toolBgPaint)
+                val p = if (active) readingOnPaint else readingPaint
+                val cy = r.centerY() - (p.descent() + p.ascent()) / 2f
+                canvas.drawText(label, r.left + d(5f), cy, p)
+            }
+        } else if (candRects.isEmpty()) {
             val hint = if (hwRecognizing) "识别中…" else "写好后自动识别"
-            val cy = pyH + candH / 2f - (hwHintPaint.descent() + hwHintPaint.ascent()) / 2f
+            val cy = (pyH + barBottom) / 2f - (hwHintPaint.descent() + hwHintPaint.ascent()) / 2f
             canvas.drawText(hint, width / 2f, cy, hwHintPaint)
         } else {
             val textPaint = Paint(hwToolTextPaint).apply {
@@ -1060,6 +1120,9 @@ class KeyboardView @JvmOverloads constructor(
                 textSize = d(22f)
             }
             for ((ch, r) in candRects) {
+                if (translations.isNotEmpty()) {
+                    canvas.drawRoundRect(r, d(6f), d(6f), accentFillPaint)
+                }
                 val cy = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
                 canvas.drawText(ch, r.centerX(), cy, textPaint)
             }
@@ -1451,10 +1514,34 @@ class KeyboardView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 handler.removeCallbacks(hwRecognizeDelay)
-                // 候选字点击上屏
+                // 第一行「简/繁 + 译」在手写态照常可用（长按译 = 选目标语言）
+                val toolIdx = (0..1).firstOrNull { toolHitRect(it).contains(x, y) }
+                if (toolIdx != null) {
+                    hwToolPressed = toolIdx
+                    hwLongPressFired = false
+                    if (toolIdx == 1) {
+                        hwTranslateLongPress = Runnable {
+                            hwLongPressFired = true
+                            listener?.onTool(ToolAction.OPEN_LANG_PICKER)
+                        }
+                        handler.postDelayed(hwTranslateLongPress!!, 450L)
+                    }
+                    return true
+                }
+                // 语言面板（长按「译」展开）优先于候选
+                if (langPicker) {
+                    for ((code, r) in layoutLangItems()) {
+                        if (r.contains(x, y)) {
+                            listener?.onSelectLang(code)
+                            return true
+                        }
+                    }
+                }
+                // 候选字点击上屏（下沿让出缓冲带，落笔不会被它截走）
                 for ((ch, r) in hwCandidateRects()) {
                     if (r.contains(x, y)) {
-                        handwritingCallback?.onCandidate(ch)
+                        if (translations.isNotEmpty()) handwritingCallback?.onTranslation(ch)
+                        else handwritingCallback?.onCandidate(ch)
                         return true
                     }
                 }
@@ -1479,6 +1566,14 @@ class KeyboardView @JvmOverloads constructor(
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                if (hwToolPressed >= 0) {
+                    if (!toolHitRect(hwToolPressed).contains(x, y)) {
+                        hwTranslateLongPress?.let { handler.removeCallbacks(it) }
+                        hwTranslateLongPress = null
+                        hwToolPressed = -1
+                    }
+                    return true
+                }
                 if (hwActivePointer < 0) return true
                 val idx = event.findPointerIndex(hwActivePointer)
                 if (idx < 0 || idx >= event.pointerCount) return true
@@ -1491,6 +1586,18 @@ class KeyboardView @JvmOverloads constructor(
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                if (hwToolPressed >= 0) {
+                    val pressed = hwToolPressed
+                    hwTranslateLongPress?.let { handler.removeCallbacks(it) }
+                    hwTranslateLongPress = null
+                    hwToolPressed = -1
+                    if (!hwLongPressFired) {
+                        listener?.onTool(
+                            if (pressed == 0) ToolAction.TOGGLE_TRADITIONAL else ToolAction.TRANSLATE
+                        )
+                    }
+                    return true
+                }
                 val idx = event.actionIndex
                 if (idx >= 0 && event.getPointerId(idx) == hwActivePointer) {
                     val ended = event.getX(idx) to event.getY(idx)
@@ -1507,6 +1614,9 @@ class KeyboardView @JvmOverloads constructor(
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
+                hwTranslateLongPress?.let { handler.removeCallbacks(it) }
+                hwTranslateLongPress = null
+                hwToolPressed = -1
                 hwActivePointer = -1
                 hwCurrent.clear()
                 invalidate()

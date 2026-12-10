@@ -11,8 +11,8 @@ android {
         applicationId = "com.lingxi.ime"
         minSdk = 24
         targetSdk = 34
-        versionCode = 25
-        versionName = "2.0.0-alpha.25-handwriting"
+        versionCode = 26
+        versionName = "2.0.0-alpha.26-handwriting-tools"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
