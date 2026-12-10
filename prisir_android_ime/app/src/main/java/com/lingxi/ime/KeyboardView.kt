@@ -846,17 +846,17 @@ class KeyboardView @JvmOverloads constructor(
         // 悬浮球尽量靠上，和文字拉开距离；5 个声波圆点已取消（原来与圆环重叠）。
         // 图标固定大小不动；呼吸效果 = 外圈辉光明暗渐变（对齐 Win 端悬浮球）。
         val ballMax = minOf(d(112f), availH * 0.40f)
-        // 图标再上移一点，给下方文字留出更宽松的空间。
-        val ballTop = barH + availH * 0.015f
+        // 图标尽量贴到面板顶部，给下方文字留出更宽松的空间。
+        val ballTop = barH - d(6f)
         val ballRect = RectF(cx - ballMax / 2, ballTop, cx + ballMax / 2, ballTop + ballMax)
         val ballCy = ballRect.centerY()
         val accent = ContextCompat.getColor(context, R.color.kb_accent)
         val ar = Color.red(accent)
         val ag = Color.green(accent)
         val ab = Color.blue(accent)
-        // 辉光向外大幅散开：半径约为图标的 1.18 倍（直径 2.36 倍），
-        // 峰值正好落在图标边缘（0.42 × 半径 ≈ 图标半径），从边缘向外柔和衰减到 0。
-        val glowOuter = ballMax * 1.18f
+        // 辉光向外散开：半径约为图标的 1.04 倍，
+        // 峰值落在图标边缘附近（0.48 × 半径 ≈ 图标半径），从边缘向外柔和衰减到 0。
+        val glowOuter = ballMax * 1.04f
         val peak = (55 + 150 * voicePulse).toInt().coerceIn(0, 255)
         voiceGlowPaint.shader = RadialGradient(
             cx, ballCy, glowOuter,
@@ -865,7 +865,7 @@ class KeyboardView @JvmOverloads constructor(
                 Color.argb(peak, ar, ag, ab),
                 Color.argb(0, ar, ag, ab),
             ),
-            floatArrayOf(0f, 0.42f, 1f),
+            floatArrayOf(0f, 0.48f, 1f),
             Shader.TileMode.CLAMP,
         )
         canvas.drawCircle(cx, ballCy, glowOuter, voiceGlowPaint)

@@ -11,8 +11,8 @@ android {
         applicationId = "com.lingxi.ime"
         minSdk = 24
         targetSdk = 34
-        versionCode = 21
-        versionName = "2.0.0-alpha.21-voice-glow-wide"
+        versionCode = 22
+        versionName = "2.0.0-alpha.22-voice-glow-fit"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
