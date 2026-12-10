@@ -1101,6 +1101,11 @@ class KeyboardView @JvmOverloads constructor(
         // 第一行是「简/繁 + 译」工具键，手写态也必须看得见、点得到
         // （2026-12-10 用户报的 bug：原实现把 0~barH 全盖住，按钮凭空消失）。
         canvas.drawRect(RectF(0f, cr.top, width.toFloat(), height.toFloat()), hwCanvasPaint)
+        // 底部工具行铺一层与候选栏相同的亮底：胶囊按钮底色（kb_tool_bg 半透明玉色）
+        // 在书写区绿灰底上会融掉、只剩文字；铺亮底后才能像顶部「简/繁」「译」一样显出胶囊。
+        val toolTop = height.toFloat() - d(50f)
+        canvas.drawRect(RectF(0f, toolTop, width.toFloat(), height.toFloat()), hwBarPaint)
+        canvas.drawLine(0f, toolTop, width.toFloat(), toolTop, hwRowSepPaint)
         // 田字格从真正可落笔的上沿开始
         val midY = cr.top + cr.height() / 2f
         canvas.drawLine(cr.centerX(), cr.top, cr.centerX(), cr.bottom, sepPaint)
