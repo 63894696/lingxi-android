@@ -19,10 +19,6 @@
     <color name="kb_translate_bg">#C01E322C</color>
     <color name="kb_pinyin_capsule">#C01E322C</color>
     <color name="kb_accent_fill">#406BC4A8</color>
-    <!-- 语音识别界面：夜间也保持高亮朱红，不跟墨绿色系混在一起 -->
-    <color name="kb_voice">#FFFF5344</color>
-    <color name="kb_voice_deep">#FFC4241A</color>
-    <color name="kb_voice_on">#FFFFFFFF</color>
     <color name="kb_key_gloss_top">#28FFFFFF</color>
     <color name="kb_key_gloss_bot">#00FFFFFF</color>
 </resources>

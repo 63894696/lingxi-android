@@ -176,8 +176,8 @@ class KeyboardView @JvmOverloads constructor(
     /**
      * 语音识别界面是否打开（长按空格 → 识别完成/取消）。
      *
-     * 打开后整块键盘切成朱红语音界面：不再只是把空格麦克风染成青绿色
-     * （底色也是青绿，根本看不出来，用户会以为键盘卡住）。
+     * 打开后整块键盘切成专属语音界面（布局与打字完全不同，一眼可辨），
+     * 但配色沿用当前键盘主题，不额外引入红色。
      */
     var voiceActive: Boolean = false
         set(v) {
@@ -295,12 +295,12 @@ class KeyboardView @JvmOverloads constructor(
         textAlign = Paint.Align.RIGHT
     }
     /**
-     * 语音状态文字：朱红 + 右对齐。
+     * 语音状态文字：主题强调色 + 右对齐。
      * 原来语音提示错用了左对齐的 composingPaint，而 x 传的是右边界 → 文字画到屏幕外，
      * 用户根本看不到"聆听中/识别中"。
      */
     private val voiceStatusPaint = Paint(statusPaint).apply {
-        color = ContextCompat.getColor(context, R.color.kb_voice)
+        color = ContextCompat.getColor(context, R.color.kb_accent)
         textSize = d(14f)
     }
     private val toolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -507,7 +507,7 @@ class KeyboardView @JvmOverloads constructor(
         drawPinyinLine(canvas)
         drawCandidateRow(canvas)
         drawKeys(canvas)
-        // 语音态：整块键盘切成朱红识别界面（画在最上层，盖住普通键面）
+        // 语音态：整块键盘切成专属识别界面（画在最上层，盖住普通键面）
         if (voiceActive) drawVoicePanel(canvas)
     }
 
@@ -777,29 +777,28 @@ class KeyboardView @JvmOverloads constructor(
     }
 
     // ── 语音识别界面（长按空格）─────────────────────────────────────────────
-    // 2026-12-10 用户反馈：原来只在空格麦克风上染一点青绿色，和键盘底色同色系，
-    // 根本看不出进入了语音；而且语音后按键被吞（已另行修复）。
-    // 现在语音期间整块键盘切成朱红识别界面 + 呼吸麦克风 + 明确提示，
-    // 松手识别完自动切回打字，不需要再按一次空格“退出”。
+    // 语音期间整块键盘切成专属界面（呼吸麦克风 + 状态 + 提示），松手识别完自动
+    // 切回打字。布局本身就是状态标识，配色沿用键盘主题，不另搞一套红底白字。
     private val voiceBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.kb_voice)
+        color = ContextCompat.getColor(context, R.color.kb_bg)
     }
-    private val voiceDeepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.kb_voice_deep)
+    private val voiceCirclePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_accent_fill)
     }
     private val voiceHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.kb_voice_on)
+        color = ContextCompat.getColor(context, R.color.kb_accent)
     }
-    private val voiceOnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.kb_voice_on)
+    private val voiceTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_text)
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
-    private val voiceSubPaint = Paint(voiceOnPaint).apply {
+    private val voiceSubPaint = Paint(voiceTextPaint).apply {
+        color = ContextCompat.getColor(context, R.color.kb_text_func)
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }
     private val voiceMicPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.kb_voice_on)
+        color = ContextCompat.getColor(context, R.color.kb_accent)
         style = Paint.Style.FILL
     }
     private val voiceMicStrokePaint = Paint(voiceMicPaint).apply {
@@ -827,12 +826,12 @@ class KeyboardView @JvmOverloads constructor(
         voicePulse = 0f
     }
 
-    /** 语音识别界面：朱红底 + 呼吸麦克风 + 状态大字 + 操作提示。 */
+    /** 语音识别界面：键盘同款底色 + 呼吸麦克风 + 状态大字 + 操作提示。 */
     private fun drawVoicePanel(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         canvas.drawRect(0f, 0f, w, h, voiceBgPaint)
-        canvas.drawRect(0f, 0f, w, d(3f), voiceDeepPaint)
+        canvas.drawRect(0f, 0f, w, d(3f), voiceMicPaint)
 
         val cx = w / 2f
         val micCy = barH + (h - barH) * 0.34f
@@ -841,7 +840,7 @@ class KeyboardView @JvmOverloads constructor(
         voiceHaloPaint.alpha = (28 + 26 * voicePulse).toInt()
         canvas.drawCircle(cx, micCy, r * (1.32f + 0.18f * voicePulse), voiceHaloPaint)
         voiceHaloPaint.alpha = 255
-        canvas.drawCircle(cx, micCy, r, voiceDeepPaint)
+        canvas.drawCircle(cx, micCy, r, voiceCirclePaint)
 
         // 白色麦克风：胶囊头 + U 形托架 + 竖杆 + 底座
         val headW = d(15f)
@@ -868,7 +867,7 @@ class KeyboardView @JvmOverloads constructor(
             val bx = cx + i * d(11f)
             canvas.drawRoundRect(
                 RectF(bx - d(2.5f), waveY - bh / 2, bx + d(2.5f), waveY + bh / 2),
-                d(2.5f), d(2.5f), voiceOnPaint
+                d(2.5f), d(2.5f), voiceMicPaint
             )
         }
 
@@ -881,8 +880,8 @@ class KeyboardView @JvmOverloads constructor(
             else -> "正在聆听…"
         }
         val sy = waveY + d(36f)
-        voiceOnPaint.textSize = d(21f)
-        canvas.drawText(status, cx, sy, voiceOnPaint)
+        voiceTextPaint.textSize = d(21f)
+        canvas.drawText(status, cx, sy, voiceTextPaint)
 
         val hint = if (voiceStatus.contains("识别中") || voiceStatus.contains("加载")) {
             "请稍候，完成后自动切回打字"
@@ -895,15 +894,15 @@ class KeyboardView @JvmOverloads constructor(
         voiceSubPaint.alpha = 255
     }
 
-    /** 空格键左侧的麦克风图标（长按=语音输入）。active 时用鲜艳朱红。 */
+    /** 空格键左侧的麦克风图标（长按=语音输入）。active 时用主题强调色。 */
     private val micPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.kb_text_func)
         style = Paint.Style.STROKE
         strokeWidth = d(1.6f)
     }
     private val micActivePaint = Paint(micPaint).apply {
-        // 2026-12-10：原来是 kb_accent（青绿），和键盘底色同色系完全看不出激活。
-        color = ContextCompat.getColor(context, R.color.kb_voice)
+        // 语音态有整块专属界面做标识，这里回到主题强调色即可。
+        color = ContextCompat.getColor(context, R.color.kb_accent)
     }
 
     private fun drawMicIcon(canvas: Canvas, rect: RectF, active: Boolean) {
@@ -1102,9 +1101,16 @@ class KeyboardView @JvmOverloads constructor(
                 swipeStartX = event.x
                 swipeConsumed = false
                 if (idx < 0) return true
-                // 语音识别界面期间：忽略新手指，别让第二根手指抢走 pressedId
-                // （否则松开空格时按 id 找不到命中项，语音结束事件就丢了）。
-                if (voiceActive) return true
+                // 语音界面期间出现新的主手指 DOWN：说明上一次语音手势的 UP 丢了
+                // （IME 重建/进程重启等）。点一下就取消语音回打字，别让用户卡 20 秒。
+                // 按住说话时第二根手指是 ACTION_POINTER_DOWN，不会走到这里。
+                if (voiceActive) {
+                    voiceHeld = false
+                    cancelPending()
+                    releasePress()
+                    listener?.onVoiceCancel()
+                    return true
+                }
                 // 每个新手势一律从"非语音"开始。
                 // 2026-12-10 用户报的 bug：之前只在空格 DOWN 里清 voiceHeld，
                 // 语音上屏后的下一次字母按键带着上次残留的 true → 它的 UP 被当成
