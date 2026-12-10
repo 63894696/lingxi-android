@@ -4,6 +4,8 @@
     <!-- 云端翻译（候选栏「译」键 + 状态页翻译面板）；普通权限，装机即授予 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 语音输入（SenseVoice 本地识别）：危险权限，运行时由 VoicePermissionActivity 申请 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:allowBackup="false"
@@ -36,6 +38,12 @@
             android:name=".QuickAddActivity"
             android:exported="false"
             android:label="灵犀造词" />
+
+        <!-- 语音输入权限申请：透明 Activity（IME 无法直接弹运行时权限框，借它申请 RECORD_AUDIO） -->
+        <activity
+            android:name=".VoicePermissionActivity"
+            android:exported="false"
+            android:theme="@style/VoiceTransparentTheme" />
 
         <!-- 极简设置页：只显示词库状态（不做任何"需要用户配置才能用"的开关） -->
         <activity

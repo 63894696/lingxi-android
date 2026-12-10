@@ -11,8 +11,8 @@ android {
         applicationId = "com.lingxi.ime"
         minSdk = 24
         targetSdk = 34
-        versionCode = 15
-        versionName = "2.0.0-alpha.15"
+        versionCode = 16
+        versionName = "2.0.0-alpha.16-voice"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -30,7 +30,8 @@ android {
 
     // 全量词库打进 assets（装完即用）；db 不压缩，首启拷贝更快
     androidResources {
-        noCompress += listOf("db", "midx")
+        // db/midx 词库 + onnx 语音模型不压缩：装完即用、首启免解压复制
+        noCompress += listOf("db", "midx", "onnx")
     }
     packaging { resources.excludes += setOf("META-INF/*") }
 }

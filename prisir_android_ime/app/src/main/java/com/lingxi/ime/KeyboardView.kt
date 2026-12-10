@@ -52,6 +52,15 @@ class KeyboardView @JvmOverloads constructor(
 
         /** 语言面板里选了目标语言。 */
         fun onSelectLang(code: String)
+
+        /** 长按空格：开始语音录音（按住说话）。 */
+        fun onVoiceDown()
+
+        /** 松开空格：结束录音并识别。 */
+        fun onVoiceUp()
+
+        /** 语音手势被取消（手指滑出）。 */
+        fun onVoiceCancel()
     }
 
     var listener: Listener? = null
@@ -149,6 +158,23 @@ class KeyboardView @JvmOverloads constructor(
 
     /** 第一行中间的临时提示（翻译中 / 失败原因 / 目标语言）。 */
     var statusLine: String = ""
+        set(v) {
+            field = v
+            invalidate()
+        }
+
+    /**
+     * 语音输入状态提示（长按空格触发）。非空时显示在候选栏，优先于 statusLine。
+     * 例："正在加载语音模型…" / "聆听中，松手识别" / "识别中…"
+     */
+    var voiceStatus: String = ""
+        set(v) {
+            field = v
+            invalidate()
+        }
+
+    /** 语音录音进行中：空格键高亮成麦克风按下态。 */
+    var voiceActive: Boolean = false
         set(v) {
             field = v
             invalidate()
@@ -361,6 +387,11 @@ class KeyboardView @JvmOverloads constructor(
     private var repeatDelete: Runnable? = null
     private var longPressTool: Runnable? = null
 
+    /** 长按空格触发语音的定时器（350ms）。 */
+    private var voiceLongPress: Runnable? = null
+    /** 本次按下是否已进入语音录音（true 时 UP 不再上屏空格）。 */
+    private var voiceHeld = false
+
     // ── 候选栏左右滑动翻页 ─────────────────────────────────────────────────
     /** 手势起点是否落在候选栏第二行（y ∈ [pyH, barH]）；只有这里才响应横滑翻页。 */
     private var swipeFromCandidates = false
@@ -540,10 +571,12 @@ class KeyboardView @JvmOverloads constructor(
             )
         }
 
-        // 状态提示（翻译中 / 失败原因 / 目标语言），画在工具键左边
-        if (statusLine.isNotEmpty()) {
+        // 状态提示：语音状态优先（长按空格时显示"聆听中/识别中"），否则翻译状态
+        val shownStatus = if (voiceStatus.isNotEmpty()) voiceStatus else statusLine
+        if (shownStatus.isNotEmpty()) {
             val right = width - d(12f) - toolAreaWidth()
-            canvas.drawText(statusLine, right, cy, statusPaint)
+            val sp = if (voiceStatus.isNotEmpty()) composingPaint else statusPaint
+            canvas.drawText(shownStatus, right, cy, sp)
         }
 
         // 简繁键：「简」态不高亮，「繁」态高亮；「译·XX」把目标语言写在按钮上
@@ -721,6 +754,34 @@ class KeyboardView @JvmOverloads constructor(
         }
     }
 
+    /** 空格键左侧的麦克风图标（长按=语音输入）。active 时用强调色。 */
+    private val micPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.kb_text_func)
+        style = Paint.Style.STROKE
+        strokeWidth = d(1.6f)
+    }
+    private val micActivePaint = Paint(micPaint).apply {
+        color = ContextCompat.getColor(context, R.color.kb_accent)
+    }
+
+    private fun drawMicIcon(canvas: Canvas, rect: RectF, active: Boolean) {
+        val cx = rect.centerX() - d(30f)
+        val cy = rect.centerY()
+        val p = if (active) micActivePaint else micPaint
+        val bodyW = d(7f)
+        val bodyH = d(11f)
+        // 麦克风头（圆角矩形胶囊）
+        val body = RectF(cx - bodyW / 2, cy - bodyH / 2 - d(1f), cx + bodyW / 2, cy + bodyH / 2 - d(1f))
+        canvas.drawRoundRect(body, bodyW / 2, bodyW / 2, p)
+        // 托架（U 形弧）
+        val arcR = d(7f)
+        val arc = RectF(cx - arcR, cy - d(1f), cx + arcR, cy + arcR)
+        canvas.drawArc(arc, 0f, 180f, false, p)
+        // 竖杆 + 底座
+        canvas.drawLine(cx, cy + arcR - d(1f), cx, cy + arcR + d(3f), p)
+        canvas.drawLine(cx - d(5f), cy + arcR + d(3f), cx + d(5f), cy + arcR + d(3f), p)
+    }
+
     private fun drawKeyText(canvas: Canvas, rect: RectF, key: KeySpec) {
         val label = when {
             key.type == KeyType.SHIFT && shift -> "⇪"
@@ -730,15 +791,21 @@ class KeyboardView @JvmOverloads constructor(
         }
         // 功能键（⏎ ⌫ 符 123 …）统一用灰色小字
         if (key.type != KeyType.CHAR) {
-            // 空格：中文页品牌名；英文页保持 "space"
-            val shown = when {
-                key.type == KeyType.SPACE && page != Page.LETTERS_EN -> "灵犀拼音"
-                else -> label
+            if (key.type == KeyType.SPACE) {
+                // 空格键：左侧麦克风图标（长按=语音输入）+ 右侧品牌名/space。
+                // 图标用 Canvas 画，免图片资源；录音中图标变强调蓝。
+                drawMicIcon(canvas, rect, voiceActive)
+                val shown = if (page != Page.LETTERS_EN) "灵犀拼音" else "space"
+                val p = funcTextPaint
+                val cy = rect.centerY() - (p.descent() + p.ascent()) / 2f
+                val textCx = rect.centerX() + d(14f)
+                canvas.drawText(shown, textCx, cy, p)
+                return
             }
             // ⇪ 锁定时用强调蓝字
             val p = if (key.type == KeyType.SHIFT && shift) toolHiPaint else funcTextPaint
             val cy = rect.centerY() - (p.descent() + p.ascent()) / 2f
-            canvas.drawText(shown, rect.centerX(), cy, p)
+            canvas.drawText(label, rect.centerX(), cy, p)
             return
         }
         // 九宫格：字母组 /「分词」居中（不再叠数字角标——数字不能上屏）
@@ -905,6 +972,16 @@ class KeyboardView @JvmOverloads constructor(
                 }
                 // 「译」长按 = 打开语言面板；长按候选 = 翻译这个词
                 when {
+                    hit.key?.type == KeyType.SPACE -> {
+                        // 长按空格 = 语音输入（Gboard 风格"按住说话"）。
+                        // 350ms 后进入录音；短按仍是普通空格/候选上屏，行为不变。
+                        voiceHeld = false
+                        voiceLongPress = Runnable {
+                            voiceHeld = true
+                            listener?.onVoiceDown()
+                        }
+                        handler.postDelayed(voiceLongPress!!, 350)
+                    }
                     hit.tool == ToolAction.TRANSLATE -> {
                         longPressTool = Runnable {
                             longPressToolFired = true
@@ -961,6 +1038,11 @@ class KeyboardView @JvmOverloads constructor(
                 if (out) {
                     cancelPending()
                     releasePress()
+                    // 语音录音中手指滑出 → 取消本次录音（丢弃，不上屏）
+                    if (voiceHeld) {
+                        voiceHeld = false
+                        listener?.onVoiceCancel()
+                    }
                 }
             }
 
@@ -969,10 +1051,12 @@ class KeyboardView @JvmOverloads constructor(
                 val hit = hits.firstOrNull { it.id == pressedId }
                 val deleting = repeatDelete != null
                 val toolLong = longPressToolFired
+                val wasVoice = voiceHeld
                 cancelPending()
                 releasePress()
                 if (hit == null) return true
                 when {
+                    wasVoice -> listener?.onVoiceUp()      // 语音录音：松手识别，吞掉空格上屏
                     swipeConsumed -> Unit                  // 本次手势已用于横滑翻页，不上屏候选
                     deleting -> Unit                       // 退格长按已连删，吞掉这次 UP
                     toolLong -> Unit                       // 长按已触发（翻译/语言面板）
@@ -994,6 +1078,10 @@ class KeyboardView @JvmOverloads constructor(
             MotionEvent.ACTION_CANCEL -> {
                 cancelPending()
                 releasePress()
+                if (voiceHeld) {
+                    voiceHeld = false
+                    listener?.onVoiceCancel()
+                }
             }
         }
         return true
@@ -1040,7 +1128,9 @@ class KeyboardView @JvmOverloads constructor(
         handler.removeCallbacksAndMessages(null)
         repeatDelete = null
         longPressTool = null
+        voiceLongPress = null
         longPressToolFired = false
+        // 注意：voiceHeld 不在这里清 —— UP 分支要用它判断"这次是否语音手势"。
     }
 
     private var longPressToolFired = false

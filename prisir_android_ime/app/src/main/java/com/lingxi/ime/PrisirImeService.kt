@@ -122,6 +122,43 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
+    // ── 语音输入（长按空格）────────────────────────────────────────────────
+    private val voiceRecognizer by lazy { VoiceRecognizer.get(this) }
+
+    /** 权限申请完成后，是否要自动开始录音（用户长按空格触发的那次）。 */
+    private var pendingVoiceAfterPermission = false
+
+    /** 语音权限申请结果广播（来自 VoicePermissionActivity）。 */
+    private val voicePermissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val granted = intent?.getBooleanExtra(
+                VoicePermissionActivity.EXTRA_GRANTED, false
+            ) ?: false
+            if (granted && pendingVoiceAfterPermission) {
+                pendingVoiceAfterPermission = false
+                // 用户还按着空格：直接开始录音
+                beginVoiceRecord()
+            } else if (!granted) {
+                pendingVoiceAfterPermission = false
+                setVoiceStatus("需要麦克风权限")
+                clearVoiceStatusDelayed()
+            }
+        }
+    }
+
+    private val voiceCallback = VoiceRecognizer.Callback { text, err ->
+        if (!text.isNullOrEmpty()) {
+            commitVoiceText(text)
+        } else if (err != null) {
+            setVoiceStatus(err)
+            clearVoiceStatusDelayed()
+        } else {
+            setVoiceStatus("没听清，再试一次")
+            clearVoiceStatusDelayed()
+        }
+        keyboard?.voiceActive = false
+    }
+
     override fun onCreate() {
         super.onCreate()
         current = this
@@ -131,6 +168,10 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
         )
         ContextCompat.registerReceiver(
             this, selfTestReq, IntentFilter(ACTION_SELFTEST),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        ContextCompat.registerReceiver(
+            this, voicePermissionReceiver, IntentFilter(VoicePermissionActivity.ACTION_VOICE_PERMISSION),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         // 装完即用：先从 APK assets / 外部目录落位词库，再 load（首启可能多几秒解包）
@@ -170,6 +211,10 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
         }
         try {
             unregisterReceiver(selfTestReq)
+        } catch (t: Throwable) {
+        }
+        try {
+            unregisterReceiver(voicePermissionReceiver)
         } catch (t: Throwable) {
         }
         // 不在这里 stop OpenApi：设置页可能仍开着；仅进程退出自然结束。
@@ -635,6 +680,88 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
     override fun onReading(reading: String) {
         t9Reading = if (t9Reading == reading) "" else reading
         refresh()
+    }
+
+    // ── 语音输入：长按空格 → 按住说话 → 松手识别上屏 ─────────────────────
+
+    override fun onVoiceDown() {
+        // 有未上屏拼音时先提交，避免语音文字接到拼音串后面
+        if (composing.isNotEmpty()) commitTop()
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            pendingVoiceAfterPermission = true
+            setVoiceStatus("请求麦克风权限…")
+            try {
+                startActivity(
+                    Intent(this, VoicePermissionActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (t: Throwable) {
+                pendingVoiceAfterPermission = false
+                setVoiceStatus("无法申请麦克风权限")
+                clearVoiceStatusDelayed()
+            }
+            return
+        }
+        beginVoiceRecord()
+    }
+
+    /** 真正开始录音（权限已就绪）。 */
+    private fun beginVoiceRecord() {
+        keyboard?.voiceActive = true
+        voiceRecognizer.setStateListener { st ->
+            val v = keyboard ?: return@setStateListener
+            when (st) {
+                VoiceRecognizer.State.LOADING -> setVoiceStatus("首次使用，加载语音模型…")
+                VoiceRecognizer.State.READY -> Unit // 加载完马上会进 RECORDING
+                VoiceRecognizer.State.RECORDING -> setVoiceStatus("聆听中，松手识别")
+                VoiceRecognizer.State.RECOGNIZING -> setVoiceStatus("识别中…")
+                VoiceRecognizer.State.ERROR -> setVoiceStatus("语音引擎出错")
+                VoiceRecognizer.State.IDLE -> Unit
+            }
+        }
+        val started = voiceRecognizer.start(voiceCallback)
+        if (!started) {
+            setVoiceStatus("语音忙，稍后再试")
+            clearVoiceStatusDelayed()
+        }
+    }
+
+    override fun onVoiceUp() {
+        voiceRecognizer.stop()
+    }
+
+    override fun onVoiceCancel() {
+        voiceRecognizer.cancel()
+        keyboard?.voiceActive = false
+        setVoiceStatus("已取消")
+        clearVoiceStatusDelayed()
+    }
+
+    /** 语音文字上屏（不进拼音学习通道）。 */
+    private fun commitVoiceText(text: String) {
+        val ic = currentInputConnection ?: return
+        val out = convertOut(text.trim())
+        if (out.isNotEmpty()) ic.commitText(out, 1)
+        keyboard?.voiceStatus = ""
+        keyboard?.resetCandidates()
+        resetShift()
+        refresh()
+    }
+
+    private fun setVoiceStatus(s: String) {
+        keyboard?.voiceStatus = s
+    }
+
+    private fun clearVoiceStatusDelayed() {
+        mainHandler.postDelayed({
+            val v = keyboard ?: return@postDelayed
+            if (v.voiceStatus.isNotEmpty() && !voiceRecognizer.isRecording.get()) {
+                v.voiceStatus = ""
+            }
+        }, 1800L)
     }
 
     /** 长按候选词：翻译这个词（而不是只能翻译首选）。 */
