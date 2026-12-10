@@ -789,7 +789,8 @@ class KeyboardView @JvmOverloads constructor(
         color = ContextCompat.getColor(context, R.color.kb_accent)
     }
     private val voiceTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.kb_text)
+        // 与空格键上"灵犀拼音"同一色（kb_text_func），整体更搭
+        color = ContextCompat.getColor(context, R.color.kb_text_func)
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
