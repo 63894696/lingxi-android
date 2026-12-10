@@ -29,6 +29,10 @@
     <color name="kb_translate_bg">#C0D5EBE3</color>
     <color name="kb_pinyin_capsule">#C0D5EBE3</color>
     <color name="kb_accent_fill">#402F8F78</color>
+    <!-- 语音识别界面：鲜艳朱红（与青玉底色强对比，一眼看出"正在语音输入"） -->
+    <color name="kb_voice">#FFF3392B</color>
+    <color name="kb_voice_deep">#FFC4241A</color>
+    <color name="kb_voice_on">#FFFFFFFF</color>
     <!-- 键面顶部通润高光（减弱，避免胶囊键底边白圈） -->
     <color name="kb_key_gloss_top">#55FFFFFF</color>
     <color name="kb_key_gloss_bot">#00FFFFFF</color>

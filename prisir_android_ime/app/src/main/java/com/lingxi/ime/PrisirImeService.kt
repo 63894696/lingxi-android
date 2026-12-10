@@ -136,10 +136,14 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
             ) ?: false
             if (granted && pendingVoiceAfterPermission) {
                 pendingVoiceAfterPermission = false
-                // 用户还按着空格：直接开始录音
-                beginVoiceRecord()
+                // 权限弹窗会抢走焦点、键盘已经收起 —— 用户不可能还按着空格。
+                // 旧逻辑这里直接 beginVoiceRecord()，会出现"没人按着却录音 20 秒"的假语音态。
+                keyboard?.voiceActive = false
+                setVoiceStatus("麦克风权限已开启，请再次长按空格说话")
+                clearVoiceStatusDelayed()
             } else if (!granted) {
                 pendingVoiceAfterPermission = false
+                keyboard?.voiceActive = false
                 setVoiceStatus("需要麦克风权限")
                 clearVoiceStatusDelayed()
             }
@@ -724,6 +728,8 @@ class PrisirImeService : InputMethodService(), KeyboardView.Listener {
         }
         val started = voiceRecognizer.start(voiceCallback)
         if (!started) {
+            // 启动失败必须把语音界面收掉，否则空格麦克风一直红着、键盘像卡在语音模式
+            keyboard?.voiceActive = false
             setVoiceStatus("语音忙，稍后再试")
             clearVoiceStatusDelayed()
         }

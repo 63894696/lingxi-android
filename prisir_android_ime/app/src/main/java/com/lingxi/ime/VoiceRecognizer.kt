@@ -71,6 +71,15 @@ class VoiceRecognizer private constructor(private val appCtx: Context) {
     /** 是否正在识别（防止重复触发）。 */
     private val busy = AtomicBoolean(false)
 
+    /**
+     * 用户已经松开空格，但模型还在加载、录音尚未真正开始。
+     *
+     * 首次使用要加载 237MB 模型（数秒）。若用户在这期间松手，旧逻辑会等模型加载完
+     * 再自顾自录音 20 秒 —— 键盘一直卡在红色语音界面，用户以为语音输入坏了。
+     */
+    @Volatile
+    private var stopRequested = false
+
     /** 识别结果回调（主线程）。text 为空表示无内容/失败，err 给出原因。 */
     fun interface Callback {
         fun onResult(text: String, err: String?)
@@ -154,11 +163,19 @@ class VoiceRecognizer private constructor(private val appCtx: Context) {
     /** 开始录音。返回 false 表示忙（正在录音/识别/加载失败）。 */
     fun start(cb: Callback): Boolean {
         if (!busy.compareAndSet(false, true)) return false
+        stopRequested = false
         ensureReady { ok, err ->
             if (!ok) {
                 busy.set(false)
                 setState(State.ERROR)
                 cb.onResult("", "语音引擎加载失败：$err")
+                return@ensureReady
+            }
+            if (stopRequested) {
+                // 松手时模型还没加载完 → 别再偷偷开始录音
+                busy.set(false)
+                setState(State.IDLE)
+                cb.onResult("", "语音已取消")
                 return@ensureReady
             }
             doStartRecord(cb)
@@ -226,6 +243,7 @@ class VoiceRecognizer private constructor(private val appCtx: Context) {
 
     /** 停止录音；若已停止则触发识别。 */
     fun stop() {
+        stopRequested = true
         if (!isRecording.compareAndSet(true, false)) return
         try { recorder?.stop() } catch (_: Throwable) {}
         mainHandler.post { setState(State.RECOGNIZING) }
@@ -233,6 +251,7 @@ class VoiceRecognizer private constructor(private val appCtx: Context) {
 
     /** 取消本次录音（丢弃，不识别）。 */
     fun cancel() {
+        stopRequested = true
         isRecording.set(false)
         try { recorder?.stop() } catch (_: Throwable) {}
         try { recorder?.release() } catch (_: Throwable) {}

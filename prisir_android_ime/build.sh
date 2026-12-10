@@ -66,7 +66,9 @@ else
 fi
 
 echo "=== 3/4 打 APK ($TASK) ==="
-echo "sdk.dir=$SDK" > local.properties
+# Java properties 里反斜杠是转义符：C:\Users\... 会让 Gradle 报"路径语法不正确"。
+# 统一成正斜杠（Windows JVM 接受 C:/...）。
+printf 'sdk.dir=%s\n' "${SDK//\\//}" > local.properties
 "$GRADLE" --no-daemon "$TASK" | tail -8
 APK="app/build/outputs/apk/debug/app-debug.apk"
 [ "$TASK" = "assembleRelease" ] && APK="app/build/outputs/apk/release/app-release-unsigned.apk"
