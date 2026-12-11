@@ -39,6 +39,7 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     // 手写识别：on-device ONNX Runtime（ochwpro StrokeTransformer，完全本地离线）
+    // 语音侧 libsherpa-onnx-jni.so 已静态链接 onnxruntime，与这里独立共存、互不冲突
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
 }
 
