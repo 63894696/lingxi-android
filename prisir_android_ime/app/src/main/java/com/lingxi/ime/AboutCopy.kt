@@ -29,7 +29,7 @@ object AboutCopy {
 
     const val ABOUT_TITLE = "关于"
     const val ABOUT_BODY = "" +
-        "灵犀拼音输入法（Android）v2.0.0 由 BabelSpan · Prisir（湃睿思）提供。\n" +
+        "灵犀拼音输入法（Android）v2.0.1 由 BabelSpan · Prisir（湃睿思）提供。\n" +
         "\n" +
         "产品定位：面向个人与专业场景的本地中文输入工具。核心能力包括拼音/混拼候选、整句解码、简繁输出、本地词库与用户词典管理，以及可选的多语言翻译。拼音输入与词库管理在本机完成，不依赖账号体系，也不以云端联想为默认能力。\n" +
         "\n" +
