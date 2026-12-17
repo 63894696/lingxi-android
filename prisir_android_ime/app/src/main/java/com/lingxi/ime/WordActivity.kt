@@ -93,7 +93,12 @@ class WordActivity : Activity() {
 
     private fun reload() {
         val term = search.text.toString().trim()
-        rows = Engine.dictRows(term, 100, 0)
+        val pageRows = Engine.dictRows(term, 100, 0)
+        // 对齐 Win 端 userdict_window::merge_user_rows：用户词在前，同码同词去重。
+        val userHits = if (term.isEmpty()) emptyList()
+        else Engine.userSearch(term, 100).filter { it.value.isNotEmpty() }
+        val seen = pageRows.map { it.key to it.value }.toHashSet()
+        rows = userHits.filter { seen.add(it.key to it.value) } + pageRows
         black = Engine.nameList(true)
         white = Engine.nameList(false)
         mine = Engine.userRows().map { it.value }
@@ -102,14 +107,14 @@ class WordActivity : Activity() {
             val tags = buildString {
                 if (black.contains(r.value)) append("[禁] ")
                 if (white.contains(r.value)) append("[顶] ")
-                if (mine.contains(r.value)) append("[自] ")
+                if (r.source == "user" || mine.contains(r.value)) append("[自] ")
             }
             adapter.add("$tags${r.value}   ${r.key}   w=${r.weight}")
         }
         adapter.notifyDataSetChanged()
         selected = -1
         status.text = "「${if (term.isEmpty()) "全库" else term}」共 ${Engine.dictCount(term)} 条" +
-            " · 屏蔽 ${black.size} · 置顶 ${white.size} · 自加 ${mine.size}"
+            " · 用户词 ${userHits.size} · 屏蔽 ${black.size} · 置顶 ${white.size} · 自加 ${mine.size}"
     }
 
     private fun buildStatus(row: Engine.Row?): String {

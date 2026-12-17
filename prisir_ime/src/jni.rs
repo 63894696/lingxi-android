@@ -474,6 +474,22 @@ pub extern "system" fn Java_com_lingxi_ime_Engine_nativeUserList(
     out(&mut env, serde_json::to_string(&arr).unwrap_or_else(|_| "[]".into()))
 }
 
+/// 在用户词层搜索(子串;key/value 任一命中),供词库管理与主库结果合并。
+#[no_mangle]
+pub extern "system" fn Java_com_lingxi_ime_Engine_nativeUserSearch(
+    mut env: JNIEnv, _cls: JClass, handle: jlong, term: JString, limit: jint,
+) -> jstring {
+    let Some(engine) = engine_of(handle) else { return out(&mut env, "[]".into()) };
+    let t = jstr(&mut env, &term);
+    let lim = if limit <= 0 { 50 } else { limit as usize };
+    let rows = engine.user_search(&t, lim);
+    let arr: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|(k, v, w)| serde_json::json!({"key": k, "value": v, "weight": w, "source": "user"}))
+        .collect();
+    out(&mut env, serde_json::to_string(&arr).unwrap_or_else(|_| "[]".into()))
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_lingxi_ime_Engine_nativeUserAdd(
     mut env: JNIEnv, _cls: JClass, handle: jlong, pinyin: JString, word: JString,

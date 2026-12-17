@@ -34,6 +34,7 @@ object Engine {
 
     // ── 词库管理（与 Windows 词库窗同一套引擎能力）────────────────────────
     private external fun nativeUserList(handle: Long): String
+    private external fun nativeUserSearch(handle: Long, term: String, limit: Int): String
     private external fun nativeUserAdd(handle: Long, pinyin: String, word: String): Boolean
     private external fun nativeUserAddPos(handle: Long, pinyin: String, word: String, pos: Long): Boolean
     private external fun nativeAutoCode(handle: Long, word: String): String?
@@ -183,9 +184,12 @@ object Engine {
     fun toScript(text: String): String =
         if (handle == 0L || text.isEmpty()) text else nativeToScript(handle, text)
 
-    data class Row(val key: String, val value: String, val weight: Long)
+    data class Row(val key: String, val value: String, val weight: Long, val source: String = "main")
 
     fun userRows(): List<Row> = objects(nativeUserList(handle))
+    /** 用户词层子串搜索(key/value 命中);词库管理用它把自造词并入搜索结果。 */
+    fun userSearch(term: String, limit: Int = 50): List<Row> =
+        if (handle == 0L) emptyList() else objects(nativeUserSearch(handle, term, limit))
     fun dictRows(term: String, limit: Int = 50, offset: Int = 0): List<Row> =
         objects(nativeDictSearchPage(handle, term, limit, offset))
     fun dictCount(term: String): Long = if (handle == 0L) 0 else nativeDictCount(handle, term)
@@ -240,7 +244,8 @@ object Engine {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    add(Row(o.optString("key"), o.optString("value"), o.optLong("weight")))
+                    add(Row(o.optString("key"), o.optString("value"), o.optLong("weight"),
+                        o.optString("source").ifEmpty { "main" }))
                 }
             }
         } catch (t: Throwable) {
